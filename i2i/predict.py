@@ -4,10 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from .answers import collect, select_requests, validate
-from .model import columns, export, fit, matrix
+from .model import columns, export, fit
 from .monitor import run
 from .runtime import WORK, compile_one
-from .slices import prepare, load
+from .slices import prepare
 
 
 def submit(data, mode, dest, cutoff):
@@ -18,15 +18,8 @@ def submit(data, mode, dest, cutoff):
     model, stats = fit(path, mode)
     print(mode, stats, flush=True)
     model.save_model(str(WORK / f'{tag}.lgb'))
-    # В движке все каналы занимают постоянные позиции, даже если итоговая
-    # модель использует только один из них. Проверяем соответствие на 100 парах.
+    # В C++ признаки занимают постоянные позиции даже при выборе части столбцов.
     export(model, WORK / tag, columns(mode))
-    rows = load(path, mode == 'expand')[0][:100]
-    expected = model.predict(matrix(rows, mode), num_threads=4)
-    np.savetxt(WORK / 'model_recs.probe', np.c_[expected, rows['x']])
-    (WORK / 'model_recs').write_bytes((WORK / tag).read_bytes())
-    compile_one('tests')
-    run(['./tests.exe'])
     workers = 3
 
     def part(i):

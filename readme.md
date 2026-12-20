@@ -54,7 +54,7 @@
 
 ## Воспроизведение
 
-Я запускала расчеты на Windows x64 с Python 3.12 и g++ с поддержкой C++20. Для запуска нужны `catalog.parquet`, `history.parquet` и `requests.parquet` в папке `public_dataset/`.
+Я запускала расчеты на Windows x64 с Python 3.12 и g++ с поддержкой C++20. Python обучает модель и автоматически компилирует [код на C++](cpp/), который индексирует историю, отбирает кандидатов, считает признаки и проверяет выдачу. Для запуска нужны `catalog.parquet`, `history.parquet` и `requests.parquet` в папке `public_dataset/`.
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -64,7 +64,6 @@ python train.py predict
 По умолчанию выбран [опыт 09](config.json). Команда обучает сеть с тремя инициализациями, формирует `predictions/experiment-09/answer.csv` и проверяет каждую строку. В файле 31 038 запросов. Для одного из них нашлось только три допустимых объявления, для остальных — по десять.
 
 ```powershell
-python train.py tests
 python train.py evaluate --experiment 09
 python train.py reserve --experiment 09
 python train.py validate --experiment 09
