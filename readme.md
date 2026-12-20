@@ -10,4 +10,15 @@
 
 В локальных оценках сообщения по ранее невидимым объявлениям учтены как промахи. На платформе прирост к предыдущему результату 0,15999 составил 0,00558.
 
-[Обучение сети](listwise.py) · [Репозиторий проекта](https://github.com/karina-zykina/Avito_Bootcamp_RecSys)
+[Обучение сети](i2i/listwise.py) · [Репозиторий проекта](https://github.com/karina-zykina/Avito_Bootcamp_RecSys)
+
+## Запуск
+
+В папку `public_dataset/` положите файлы `catalog.parquet`, `history.parquet` и `requests.parquet`. Нужны Python 3.12 и g++ с поддержкой C++20.
+
+```powershell
+python -m pip install -r requirements.txt
+python train.py predict --experiment 09
+```
+
+Команда обучает три сети, записывает `predictions/experiment-09/answer.csv` и проверяет каждую строку. [Условия валидации и результаты](EXPERIMENTS.md#exp-09).
