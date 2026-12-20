@@ -6,26 +6,14 @@
 
 ## Как получить ответ
 
-Я запускала расчеты на Windows x64 с Python 3.12.5 и g++ 16.1.0. Компилятор должен быть доступен в `PATH` и поддерживать C++20. Для [подготовки данных и поиска кандидатов](cpp/) используется C++, для обучения и ранжирования — Python.
+Положите `catalog.parquet`, `history.parquet` и `requests.parquet` в `public_dataset/`. Из корня проекта выполните две команды.
 
-Положите `catalog.parquet`, `history.parquet` и `requests.parquet` в папку `public_dataset/`. Запустите обе команды из корня проекта.
-
-```powershell
+```sh
 python -m pip install -r requirements.txt
 python train.py predict
 ```
 
-По умолчанию в [config.json](config.json) выбран [эксперимент 09](EXPERIMENTS.md#exp-09). Команда собирает индекс, обучает модель, записывает `predictions/experiment-09/answer.csv` и [проверяет выдачу](i2i/answers.py). В 31 037 строках получилось по десять объявлений, в одной — три. Больше подходящих объявлений для этого запроса не было.
-
-Путь к данным можно задать через `--data`, папку для ответа — через `--output`. Для первого прогноза выделите около 5 ГБ под `work/`, для всех экспериментов — около 8 ГБ. Индекс и признаки сохраняются между запусками.
-
-```powershell
-python train.py validate
-python train.py evaluate --experiment 09
-python train.py reserve --experiment 09
-```
-
-`validate` повторно проверяет готовый CSV. Для сравнения 08 и 09 команда `evaluate` использует дни −3 и −2, а `reserve` — отложенный день −1. [Запуск всех девяти экспериментов](EXPERIMENTS.md#как-открыть-опыт).
+Готовый файл — `predictions/experiment-09/answer.csv`.
 
 ## Как я подбирала объявления
 
