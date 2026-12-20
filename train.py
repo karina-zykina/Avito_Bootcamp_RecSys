@@ -1,13 +1,11 @@
 """Запуск из корня проекта в Windows с Python 3.12 и g++ в PATH."""
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
 
 from i2i.answers import select_requests, validate
 from i2i.experiment import compare
-from i2i.monitor import run
 from i2i.predict import submit, submit_listmle
 from i2i.runtime import WORK, compile_one, inputs
 
@@ -30,7 +28,7 @@ def experiment_id(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['evaluate', 'reserve', 'predict', 'validate', 'tests'])
+    parser.add_argument('action', choices=['evaluate', 'reserve', 'predict', 'validate'])
     parser.add_argument('--data', type=Path, default=Path('public_dataset'))
     parser.add_argument('--output', type=Path)
     parser.add_argument('--experiment', type=experiment_id, choices=list(EXPERIMENTS))
@@ -48,11 +46,7 @@ def main():
     if type(cutoff) is not int:
         parser.error('Проверьте эксперимент и время среза в config.json')
     WORK.mkdir(exist_ok=True)
-    if args.action == 'tests':
-        run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests'])
-        compile_one('tests')
-        run(['./tests.exe'])
-    elif args.action == 'validate':
+    if args.action == 'validate':
         inputs(args.data, cutoff)
         compile_one('engine')
         select_requests(args.data)
