@@ -1,0 +1,17 @@
+public_dataset/
+work/
+predictions/
+*.parquet
+*.csv
+*.zip
+*.bin
+*.log
+*.exe
+*.lgb
+.venv*/
+.env*
+*.key
+*.pem
+.idea/
+__pycache__/
+.ipynb_checkpoints/
