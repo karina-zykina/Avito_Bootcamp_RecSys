@@ -6,8 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .monitor import run
-from .runtime import DAY, WORK, compile_one, inputs
+from .runtime import DAY, WORK, compile_one, inputs, run
 
 DTYPE = np.dtype([('id', '<i4'), ('rank', '<i4'), ('label', '<i4'), ('x', '<f4', 61)])
 # Номера дней отсчитываются назад от общего момента сбора данных.
@@ -18,7 +17,7 @@ RESERVE = {4: 1, 3: -4, 2: -4}
 
 
 def load(path, extend=False):
-    total, n, short, cold = map(int, path.with_suffix('.meta').read_text().split())
+    total, n, _, _ = map(int, path.with_suffix('.meta').read_text().split())
     q = np.loadtxt(path.with_suffix('.txt'), ndmin=2, dtype=np.int64)
     if q.shape != (n, 7) or not n:
         raise ValueError(f'Некорректная разметка {path}')
@@ -30,6 +29,13 @@ def load(path, extend=False):
     np.testing.assert_array_equal(np.flatnonzero(rows['rank'] == 1), ends-sizes)
     np.testing.assert_array_equal(rows['rank'][ends-1], sizes)
     return rows, sizes, q, total
+
+
+def training_rows(path, extend):
+    # Ранжировщик учится на группах с попаданием. Для оценки оставляем все группы.
+    rows, sizes, q, _ = load(path, extend)
+    keep = np.add.reduceat(rows['label'], np.cumsum(sizes) - sizes) > 0
+    return rows[np.repeat(keep, sizes)], sizes[keep], q[keep, 0]
 
 
 def prepare(data, samples, cutoff, *, listwise=False):
@@ -47,7 +53,10 @@ def prepare(data, samples, cutoff, *, listwise=False):
                    inputs=json.loads((WORK/'indexed.json').read_text()))
         marker = path.with_suffix('.json')
         if marker.exists() and json.loads(marker.read_text())['key'] == key:
-            if all(Path(str(path)+suffix).exists() for suffix in ('.bin','_cf.bin','.meta','.txt')):
+            files = ['_cf.bin', '.meta', '.txt', '.unseen']
+            if not listwise:
+                files.append('.bin')
+            if all(Path(str(path) + suffix).is_file() for suffix in files):
                 return path
         marker.unlink(missing_ok=True)
         record = run(['./recs.exe', path.name, str(at), str(sample)] + (['listmle'] if listwise else []))

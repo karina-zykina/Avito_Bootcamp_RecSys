@@ -1,37 +1,14 @@
 """Обучение на дне −4 и расчет основного файла для requests.parquet."""
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from .answers import collect, select_requests, validate
-from .model import columns, export, fit
-from .monitor import run
-from .runtime import WORK, compile_one
+from .answers import collect, validate
+from .model import fit
+from .runtime import WORK, run
 from .slices import prepare
-
-
-def submit(data, mode, dest, cutoff):
-    path = prepare(data, {4: 1}, cutoff)[4]
-    compile_one('engine')
-    requests, mapping = select_requests(data)
-    tag = 'submit_recs_' + mode
-    model, stats = fit(path, mode)
-    print(mode, stats, flush=True)
-    model.save_model(str(WORK / f'{tag}.lgb'))
-    # В C++ признаки занимают постоянные позиции даже при выборе части столбцов.
-    export(model, WORK / tag, columns(mode))
-    workers = 3
-
-    def part(i):
-        prefix = f'{tag}_{i}'
-        run(['./recs.exe', prefix, str(cutoff), '1', str(WORK / tag),
-             'cf' if mode == 'expand' else 'base', str(i), str(workers)])
-        return WORK / (prefix + '.txt')
-
-    with ThreadPoolExecutor(workers) as pool:
-        collect(requests, mapping, pool.map(part, range(workers)), dest)
-    validate(data, cutoff, dest)
-
 
 CANDIDATE = np.dtype([('id', '<i4'), ('x', '<f4', 61)])
 
@@ -55,7 +32,7 @@ def rank_part(prefix, predict):
         batch = slice(start, start + 65536)
         scores[batch] = predict(rows['x'][batch].copy())
     if not np.isfinite(scores).all():
-        raise ValueError('Некорректная оценка ListMLE')
+        raise ValueError('Некорректная оценка кандидата')
     start = 0
     with out.open('w') as stream:
         for idx, size in meta:
@@ -67,20 +44,28 @@ def rank_part(prefix, predict):
     return out
 
 
-def submit_listmle(data, dest, cutoff):
-    from .listwise import fit_ensemble
-    path = prepare(data, {4: 1}, cutoff, listwise=True)[4]
-    compile_one('engine')
-    requests, mapping = select_requests(data)
-    predict = fit_ensemble(path)
+def submit(data, mode, dest, cutoff):
+    listwise = mode == 'listmle'
+    path = prepare(data, {4: 1}, cutoff, listwise=listwise)[4]
+    if listwise:
+        from .listwise import fit_ensemble
+        predict = fit_ensemble(path)
+        source = 'listmle'
+    else:
+        predict, stats = fit(path, mode)
+        print(mode, stats, flush=True)
+        source = 'cf' if mode == 'expand' else 'base'
+
+    # После записи ответа промежуточные матрицы прогноза больше не нужны.
     workers = 3
+    with TemporaryDirectory(dir=WORK.resolve()) as tmp:
+        def export_part(i):
+            prefix = Path(tmp) / f'part{i}'
+            run(['./recs.exe', str(prefix.relative_to(WORK.resolve())), str(cutoff),
+                 source, str(i), str(workers)])
+            return prefix
 
-    def export_part(i):
-        prefix = f'listmle_submit_{i}'
-        run(['./recs.exe', prefix, str(cutoff), '1', 'export', 'listmle', str(i), str(workers)])
-        return WORK / prefix
-
-    with ThreadPoolExecutor(workers) as pool:
-        parts = list(pool.map(export_part, range(workers)))
-    collect(requests, mapping, (rank_part(part, predict) for part in parts), dest)
+        with ThreadPoolExecutor(workers) as pool:
+            parts = list(pool.map(export_part, range(workers)))
+        collect(data, (rank_part(part, predict) for part in parts), dest)
     validate(data, cutoff, dest)

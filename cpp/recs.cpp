@@ -2,45 +2,35 @@
 #include "personal_recs.h"
 
 int main(int argc,char** argv){
-    // Для ListMLE используем одинаковый вес соседей на обучении и при выдаче.
-    bool test=argc==8;
-    bool listwise=(argc==5 && string(argv[4])=="listmle") ||
-                  (test && string(argv[5])=="listmle");
-    if(argc!=4 && !test && !listwise) throw runtime_error("expected slice or prediction arguments");
-    if(test && (stoi(argv[6])<0 || stoi(argv[7])<=0 || stoi(argv[6])>=stoi(argv[7]) ||
-        (!listwise && string(argv[5])!="base" && string(argv[5])!="cf"))) throw runtime_error("invalid prediction arguments");
-    string prefix="work/"+string(argv[1]);
-    Time T=stoll(argv[2]);
-    int sample=stoi(argv[3]);
-    Forest model;
-    vector<int> selection;
-    ofstream data,expanded,output(prefix+".txt");
-    if(test){
-        if(listwise){
-            data.exceptions(ios::badbit | ios::failbit);
-            data.open(prefix+".bin",ios::binary);
-        }else{
-            model=load_model(argv[4]);
-            if(model.empty()) throw runtime_error("model");
-        }
-        selection=readbin<int>("main_indices");
-    }else{
-        data.exceptions(ios::badbit | ios::failbit);
-        expanded.exceptions(ios::badbit | ios::failbit);
-        data.open(prefix+".bin",ios::binary);
+    // Обучение: prefix T sample [listmle]. Прогноз: prefix T pool part parts.
+    const bool test=argc==6;
+    if(!test && argc!=4 && argc!=5) throw runtime_error("invalid arguments");
+    const string mode=test ? argv[3] : argc==5 ? argv[4] : "base";
+    const bool listwise=mode=="listmle";
+    if(!listwise && mode!="base" && !(test && mode=="cf")) throw runtime_error("invalid pool");
+    const int first=test ? stoi(argv[4]) : 0, step=test ? stoi(argv[5]) : 1;
+    if(first<0 || first>=step) throw runtime_error("invalid partition");
+    const string prefix="work/"+string(argv[1]);
+    const Time T=stoll(argv[2]);
+    const int sample=test ? 1 : stoi(argv[3]);
+    ofstream data,expanded,unseen,output(prefix+".txt");
+    data.exceptions(ios::badbit | ios::failbit);
+    expanded.exceptions(ios::badbit | ios::failbit);
+    unseen.exceptions(ios::badbit | ios::failbit);
+    if(test || !listwise) data.open(prefix+".bin",ios::binary);
+    if(!test){
         expanded.open(prefix+"_cf.bin",ios::binary);
+        unseen.open(prefix+".unseen");
     }
     Snapshot snap(T,!test);
     int total=0,positive=0,shorts=0,noseed=0;
-    for(int s=test?stoi(argv[6]):0;s<128;s+=test?stoi(argv[7]):1){
+    for(int s=first;s<128;s+=step){
         auto events=readbin<Event>("history"+to_string(s));
         unordered_map<Key,vector<Request>> requests;
         unordered_map<Key,vector<Item>> catalog;
         if(test){
-            for(auto r:readbin<Request>("request"+to_string(s))){
-                r.idx=selection.at(r.idx);
-                if(r.idx>=0) requests[r.g.group()].push_back(r);
-            }
+            for(auto r:readbin<Request>("request"+to_string(s)))
+                requests[r.g.group()].push_back(r);
             for(auto x:readbin<Item>("catalog"+to_string(s)))
                 if(requests.count(x.g.group())) catalog[x.g.group()].push_back(x);
         }
@@ -72,6 +62,15 @@ int main(int argc,char** argv){
                 if(!test){
                     // Сначала размечаем все допустимые контакты, затем ищем кандидатов.
                     for(auto c:msgs) if(target_time(c.t,T) && p.policy.allows(c.i)) truth.insert(c.i);
+                    // Отдельно считаем промахи по объявлениям без истории на T.
+                    // Они не меняют обучающие группы, кандидатов или их признаки.
+                    Truth cold;
+                    for(auto it=lo;it!=hi;++it){
+                        if(it->k!=2 || !target_time(it->t,T) || it->i==q.q.i) continue;
+                        if(!g.pos.count(it->i) && !snap.moved.count(it->i) && !p.policy.blocked.count(it->i))
+                            cold.insert(it->i);
+                    }
+                    if(!cold.empty()) unseen<<q.q.u<<" "<<q.q.i<<" "<<cold.size()<<"\n";
                     if(truth.empty()) continue;
                     positive++;
                     int known=0;for(int i:truth) known+=p.past.count(i);
@@ -82,37 +81,27 @@ int main(int argc,char** argv){
                 Collaborative cf(p);
                 cf.fit({lo,hi},index);
                 PersonalRecs personal(p,{lo,hi});
-                auto score=[&](bool extend){
+                auto write_pool=[&](bool extend){
                     auto extra=extend ? cf.ranks() : unordered_map<int,int>{};
                     p.generate(extend ? &extra : nullptr, listwise?1.f:.45f);
                     if(int(p.rows.size())!=min(allowed,100)) throw runtime_error("incomplete recs pool");
-                    vector<pair<double,int>> scores;
+                    auto& out=extend && !test ? expanded : data;
                     int rank=0;
                     for(auto row:p.rows){
                         int id=g.items[row.j].id;
                         auto f=rec_features(p,row,++rank,cf,personal);
-                        if(test && listwise){
-                            data.write((char*)&id,sizeof(int));
-                            data.write((char*)f.data(),sizeof(float)*f.size());
-                        }else if(test) scores.emplace_back(-predict(model,f),id);
-                        else{
-                            // Оба варианта сохраняют один формат. ID, ранг и метка
-                            // остаются целыми, за ними идет 61 вещественный признак.
-                            int header[]={id,rank,int(truth.count(id))};
-                            auto& out=extend ? expanded : data;
-                            out.write((char*)header,sizeof(header));
-                            out.write((char*)f.data(),sizeof(float)*f.size());
-                        }
+                        // При прогнозе меток нет. Порядок признаков одинаков для обеих моделей.
+                        int header[]={id,rank,int(truth.count(id))};
+                        out.write((char*)header,test ? sizeof(id) : sizeof(header));
+                        out.write((char*)f.data(),sizeof(float)*f.size());
                     }
-                    if(test && listwise) output<<q.idx<<" "<<p.rows.size();
-                    else if(test){
-                        sort(scores.begin(),scores.end());
-                        output<<q.idx;
-                        for(int k=0;k<min(10,int(scores.size()));k++) output<<" "<<scores[k].second;
-                    }
+                    if(test) output<<q.idx<<" "<<p.rows.size();
                 };
-                if(test) score(listwise || string(argv[5])=="cf");
-                else {if(!listwise) score(false);score(true);}
+                if(test) write_pool(mode!="base");
+                else {
+                    if(!listwise) write_pool(false);
+                    write_pool(true);
+                }
                 output<<"\n";
             }
         }
@@ -120,8 +109,10 @@ int main(int argc,char** argv){
     }
     if(data.is_open()) data.close();
     if(expanded.is_open()) expanded.close();
+    if(unseen.is_open()) unseen.close();
     output.close();
     if(!output) throw runtime_error("write error");
+    if(test) return 0;
     ofstream summary(prefix+".meta");
     summary<<total<<" "<<positive<<" "<<shorts<<" "<<noseed<<"\n";
 }
