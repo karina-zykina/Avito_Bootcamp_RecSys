@@ -1,4 +1,4 @@
-"""Оценка 09 на одних и тех же списках с двумя правилами учета новых товаров."""
+"""Сравнение 08 и 09 на одних запросах с двумя правилами учета новых объявлений."""
 import json
 import time
 
@@ -6,26 +6,20 @@ import numpy as np
 import psutil
 
 from .listwise import EPOCHS, SEEDS, fit_ensemble
-from .metrics import IDEAL, evaluate
-from .monitor import run
-from .runtime import WORK, compile_one
+from .metrics import IDEAL, evaluate, paired
+from .model import fit
+from .runtime import WORK
 from .slices import load, prepare
 
 
-def audited_targets(d, sample):
-    a = np.loadtxt(WORK/f'gap_d{d}.txt', dtype=np.int64, ndmin=2)
-    h = a[:, 0].astype(np.uint32)*np.uint32(2654435761)
-    return a[(h % abs(sample) == 0) == (sample > 0)]
-
-
-def include_unseen(q, metrics, audit_rows):
-    """Дополняем только знаменатели. Уже известные цели определяет снимок
-    на T, даже если у сообщения затем изменилась группа. Если запрос уже
-    присутствует в q, его нельзя второй раз учесть как холодный.
-    """
-    lookup = {tuple(r[:2]): r[3] for r in audit_rows if r[3]}
-    if len(lookup) != np.count_nonzero(audit_rows[:, 3]):
-        raise ValueError('Повтор запроса в аудите')
+def include_unseen(q, metrics, path):
+    """Пересчитываем знаменатели и учитываем запросы только с новыми товарами."""
+    lookup = {}
+    for line in path.with_suffix('.unseen').read_text().splitlines():
+        user, anchor, count = map(int, line.split())
+        if (user, anchor) in lookup:
+            raise ValueError('Повтор запроса в разметке')
+        lookup[user, anchor] = count
     additional = np.array([lookup.pop(tuple(r[:2]), 0) for r in q], dtype=np.int64)
     n = q[:, 2]
     denominator = n+additional
@@ -50,30 +44,40 @@ def compare_final(data, cutoff, *, reserve=False):
     # На двух датах выбора оставляем три четверти покупателей.
     # На последнем дне проверяем всех с теми же параметрами модели.
     days = {1: 1} if reserve else {3: -4, 2: -4}
+    control = prepare(data, {4: 1, **days}, cutoff)
     paths = prepare(data, {4: 1, **days}, cutoff, listwise=True)
+    baseline, _ = fit(control[4], 'expand')
     predict = fit_ensemble(paths[4])
-    compile_one('audit_targets')
-    run(['./audit_targets.exe', str(cutoff), *map(str, days)])
     name = 'listmle_reserve' if reserve else 'listmle_evaluate'
     report = dict(train_day=4, seeds=SEEDS, epochs=EPOCHS, samples=days,
                   inputs=json.loads((WORK / 'indexed.json').read_text()), dates={})
-    observed, extended = [], []
+    observed, extended, reference = [], [], []
     count = 0
-    for day, sample in days.items():
+    for day in days:
         rows, sizes, q, total = load(paths[day], True)
-        values = evaluate(rows, sizes, q, predict(rows['x'].copy()))[:, :2]
+        values, _, _ = evaluate(rows, sizes, q, predict(rows['x'].copy()))
         del rows
-        all_targets = include_unseen(q, values, audited_targets(day, sample))
+        rows, sizes, q08, total08 = load(control[day], True)
+        np.testing.assert_array_equal(q, q08)
+        if total08 != total:
+            raise ValueError('Число запросов в контроле изменилось')
+        scores08, _, _ = evaluate(rows, sizes, q, baseline(rows['x']))
+        del rows
+        # Для двух вариантов используем одни и те же цели и одинаковый порядок запросов.
+        reference.append(include_unseen(q, scores08, paths[day]))
+        all_targets = include_unseen(q, values, paths[day])
         observed.append((q[:, 0], values))
         extended.append(all_targets)
         count += total
         report['dates'][day] = dict(history=summarize(observed[-1:], total),
                                     extended=summarize(extended[-1:], total))
-        np.savez(WORK / f'{name}_{day}.npz', q=q, total=total, scores=values,
-                 extended_users=all_targets[0], extended_scores=all_targets[1])
-    report.update(history=summarize(observed, count), extended=summarize(extended, count))
+    users = np.concatenate([u for u, _ in extended])
+    delta = np.vstack([v for _, v in extended]) - np.vstack([v for _, v in reference])
+    report.update(history=summarize(observed, count), extended=summarize(extended, count),
+                  control_08=summarize(reference, count), ndcg_diff=paired(users, delta[:, 0]),
+                  recall_diff=paired(users, delta[:, 1]))
     report['seconds'] = round(time.perf_counter() - start, 2)
     mem = psutil.Process().memory_info()
     report['peak_mib'] = round(getattr(mem, 'peak_wset', mem.rss) / 2**20, 1)
     (WORK / f'{name}.json').write_text(json.dumps(report, indent=2), encoding='utf8')
-    print(name, report['history'], report['extended'], flush=True)
+    print(name, '08', report['control_08'], '09', report['extended'], 'NDCG@10', report['ndcg_diff'])

@@ -2,14 +2,10 @@
 import csv
 import hashlib
 import re
-from pathlib import Path
 
-import numpy as np
 import pyarrow.parquet as pq
 
-from .monitor import run
-from .prepare import request_source
-from .runtime import WORK
+from .runtime import WORK, compile_one, run
 
 PATTERN = re.compile(r'(?:0|-?[1-9][0-9]*)(?: (?:0|-?[1-9][0-9]*)){0,9}')
 HEADER = b'request_id,item_ids\n'
@@ -20,23 +16,11 @@ def ids(path):
         yield from batch.column(0).to_pylist()
 
 
-def select_requests(data):
+def collect(data, parts, dest):
     requests = list(ids(data / 'requests.parquet'))
-    wanted = {rid: i for i, rid in enumerate(requests)}
-    if len(wanted) != len(requests):
-        raise ValueError('Повтор запроса в requests.parquet')
-    mapping = np.fromiter((wanted.get(rid, -1) for rid in ids(request_source(data))), dtype='<i4')
-    np.testing.assert_array_equal(np.sort(mapping[mapping >= 0]), np.arange(len(requests)))
-    mapping.tofile(WORK / 'main_indices.bin')
-    return requests, mapping
-
-
-def collect(requests, mapping, parts, dest):
     results = [None] * len(requests)
-    for line in (WORK / 'unknown.txt').read_text().splitlines():
-        idx = mapping[int(line)]
-        if idx >= 0:
-            results[idx] = ''
+    for idx in (WORK / 'unknown.txt').read_text().splitlines():
+        results[int(idx)] = ''
     for path in parts:
         for line in path.read_text().splitlines():
             idx, _, value = line.partition(' ')
@@ -56,9 +40,7 @@ def collect(requests, mapping, parts, dest):
 def validate(data, cutoff, output):
     source = data / 'requests.parquet'
     dest = output / 'answer.csv'
-    mapping = np.fromfile(WORK / 'main_indices.bin', dtype='<i4')
-    unknown = {int(mapping[int(idx)]) for idx in (WORK / 'unknown.txt').read_text().splitlines()}
-    unknown.discard(-1)
+    unknown = set(map(int, (WORK / 'unknown.txt').read_text().splitlines()))
     with dest.open('rb') as raw:
         if raw.readline() != HEADER or dest.stat().st_size > 5_000_000:
             raise ValueError('Неверный заголовок или превышен лимит 5 МБ')
@@ -79,8 +61,9 @@ def validate(data, cutoff, output):
             short += len(items) < 10
             count += 1
             print(len(items), row[1], file=check)
-    run(['./serve.exe', 'check_main', 'validation_main', str(cutoff), '128', '1', 'none'])
-    checked = int((WORK / 'validation_main.meta').read_text().split()[0])
-    if checked + len(unknown) != count:
+    compile_one('validate')
+    run(['./validate.exe', str(cutoff)])
+    checked, shorter = map(int, (WORK / 'validation_main.meta').read_text().split())
+    if checked + len(unknown) != count or shorter + len(unknown) != short:
         raise ValueError('Не все запросы прошли проверку допуска')
     print(dest, count, 'short', short, 'unknown', len(unknown), 'SHA-256', digest)

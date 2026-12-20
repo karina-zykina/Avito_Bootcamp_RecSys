@@ -111,33 +111,4 @@ struct Row {
     int j;
     float score;
 };
-struct TreeNode {int feature,left,right;double value;};
-using Forest=vector<vector<TreeNode>>;
 using Features=vector<float>;
-
-Forest load_model(const string& file){
-    ifstream in(file);
-    if(!in) throw runtime_error("missing ranker");
-    Forest trees;
-    int n;
-    while(in>>n){
-        if(n<1) throw runtime_error("invalid node count");
-        auto& tree=trees.emplace_back(n);
-        for(auto& x:tree) in>>x.feature>>x.left>>x.right>>x.value;
-        if(!in) throw runtime_error("invalid tree");
-    }
-    if(!in.eof() || trees.empty()) throw runtime_error("invalid model");
-    return trees;
-}
-double predict(const Forest& trees,const Features& f){
-    double sum=0;
-    for(const auto& tree:trees){
-        int j=0;
-        while(tree.at(j).feature>=0){
-            auto& x=tree[j];
-            j=f.at(x.feature)<=x.value?x.left:x.right;
-        }
-        sum+=tree[j].value;
-    }
-    return sum;
-}

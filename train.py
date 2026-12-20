@@ -4,10 +4,10 @@ import json
 import time
 from pathlib import Path
 
-from i2i.answers import select_requests, validate
+from i2i.answers import validate
 from i2i.experiment import compare
-from i2i.predict import submit, submit_listmle
-from i2i.runtime import WORK, compile_one, inputs
+from i2i.predict import submit
+from i2i.runtime import WORK, inputs
 
 # Номера совпадают с оглавлением EXPERIMENTS.md и названиями веток.
 EXPERIMENTS = {
@@ -48,17 +48,12 @@ def main():
     WORK.mkdir(exist_ok=True)
     if args.action == 'validate':
         inputs(args.data, cutoff)
-        compile_one('engine')
-        select_requests(args.data)
         validate(args.data, cutoff, args.output)
-    elif mode == 'listmle':
-        if args.action == 'predict':
-            submit_listmle(args.data, args.output, cutoff)
-        else:
-            from i2i.listwise_eval import compare_final
-            compare_final(args.data, cutoff, reserve=args.action == 'reserve')
     elif args.action == 'predict':
         submit(args.data, mode, args.output, cutoff)
+    elif mode == 'listmle':
+        from i2i.listwise_eval import compare_final
+        compare_final(args.data, cutoff, reserve=args.action == 'reserve')
     else:
         compare(args.data, mode, cutoff, reserve=args.action == 'reserve')
 

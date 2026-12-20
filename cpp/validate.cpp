@@ -3,12 +3,9 @@
 // Сверяем уже записанные строки с исходным каталогом и всеми контактами.
 // Здесь нет оценок модели и кешированных списков кандидатов.
 int main(int argc,char** argv){
-    if(argc!=7 || string(argv[1])!="check_main" || stoi(argv[4])!=128)
-        throw runtime_error("expected check_main prefix cutoff 128 1 none");
-    const string prefix="work/"+string(argv[2]);
-    const Time T=stoll(argv[3]);
+    if(argc!=2) throw runtime_error("expected cutoff");
+    const Time T=stoll(argv[1]);
     Snapshot snap(T,false);
-    auto selection=readbin<int>("main_indices");
     ifstream input("work/check.txt");
     if(!input) throw runtime_error("missing answers");
     vector<vector<int>> supplied;
@@ -18,17 +15,15 @@ int main(int argc,char** argv){
         auto& ids=supplied.emplace_back(n);
         for(int& i:ids) if(!(input>>i)) throw runtime_error("invalid id");
     }
-    if(!input.eof() || count_if(selection.begin(),selection.end(),[](int i){return i>=0;})!=
-       ptrdiff_t(supplied.size())) throw runtime_error("invalid answer count");
+    if(!input.eof() || supplied.size()!=readbin<Query>("queries").size())
+        throw runtime_error("invalid answer count");
     vector<bool> seen(supplied.size());
     int checked=0,shorts=0;
     for(int s=0;s<128;s++){
         unordered_map<Key,vector<Request>> requests;
         unordered_map<Key,Group> groups;
-        for(auto r:readbin<Request>("request"+to_string(s))){
-            r.idx=selection.at(r.idx);
-            if(r.idx>=0) requests[r.g.group()].push_back(r);
-        }
+        for(auto r:readbin<Request>("request"+to_string(s)))
+            requests[r.g.group()].push_back(r);
         for(auto x:readbin<Item>("catalog"+to_string(s))){
             auto k=x.g.group();
             if(requests.count(k)) groups[k].add(x.id,x.g.l);
@@ -51,8 +46,8 @@ int main(int argc,char** argv){
             }
         }
     }
-    ofstream summary(prefix+".meta");
-    summary<<checked<<" 0 "<<shorts<<" 0\n";
+    ofstream summary("work/validation_main.meta");
+    summary<<checked<<" "<<shorts<<"\n";
     if(!summary.flush()) throw runtime_error("write error");
     cout<<"checked "<<checked<<" short "<<shorts<<endl;
 }

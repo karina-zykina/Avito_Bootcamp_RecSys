@@ -7,7 +7,6 @@ struct Snapshot {
     unordered_map<int,Meta> moved;
     unordered_map<int,Time> multi;
     vector<Query> contacts;
-    explicit Snapshot(Time t):T(t){}
     Snapshot(Time t,bool validation):T(t){
         contacts=readbin<Query>("contacts");
         sort(contacts.begin(),contacts.end(),[](auto a,auto b){return a.u<b.u;});

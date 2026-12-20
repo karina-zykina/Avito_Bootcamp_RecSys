@@ -2,17 +2,16 @@
 import hashlib
 import json
 import time
-from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-FILES = ['catalog', 'history', 'requests', 'requests_extra']
+FILES = ['catalog', 'history', 'requests']
 META = ['microcat_id', 'region_id', 'location_id']
 REQUEST = ['request_id', 'user_id', 'anchor_item_id', 'anchor_view_offset_us']
-FIELDS = [['item_id', *META], ['user_id', 'item_id', 'event_type', 'event_time_offset_us', *META], REQUEST, REQUEST]
+FIELDS = [['item_id', *META], ['user_id', 'item_id', 'event_type', 'event_time_offset_us', *META], REQUEST]
 NA = -2147483648
 EVENTS = ['view', 'favorite', 'first_text_message']
 
@@ -21,30 +20,16 @@ def fingerprint(data, cutoff):
     hashes = {}
     for name in FILES:
         path = data / f'{name}.parquet'
-        if name == 'requests_extra' and not path.exists():
-            continue
         with path.open('rb') as source:
             hashes[name] = hashlib.file_digest(source, 'sha256').hexdigest()
     return {'version': 1, 'T': cutoff, 'inputs': hashes}
 
 
-def request_source(data):
-    extra = data / 'requests_extra.parquet'
-    return extra if extra.exists() else data / 'requests.parquet'
-
-
-def prepare(data, cutoff, work=Path('work')):
-    key = fingerprint(data, cutoff)
-    manifest = work / 'manifest.json'
-    if manifest.exists() and json.loads(manifest.read_text()) == key:
-        return
+def prepare(data, cutoff, work):
     work.mkdir(exist_ok=True)
-    manifest.unlink(missing_ok=True)
     start = time.perf_counter()
     audit = {}
     for idx, (name, cols) in enumerate(zip(FILES, FIELDS)):
-        if idx == 3 and name not in key['inputs']:
-            continue
         p = pq.ParquetFile(data / (name + '.parquet'))
         schema = p.schema_arrow
         print(name, p.metadata.num_rows, schema, flush=True)
@@ -54,13 +39,17 @@ def prepare(data, cutoff, work=Path('work')):
                 assert typ in (pa.string(), pa.large_string())
             else:
                 assert typ == (pa.int64() if col.endswith('_us') else pa.int32())
-        if idx >= 2:
-            df = p.read(columns=cols).to_pandas()
-            assert not df.isna().any().any() and df.request_id.is_unique
-            assert df.anchor_view_offset_us.max() <= cutoff
-            audit[name] = dict(rows=len(df), users=df.user_id.nunique(),
-                               times=[int(df.anchor_view_offset_us.min()), int(df.anchor_view_offset_us.max())],
-                               per_user=df.user_id.value_counts().describe().to_dict())
+        if name == 'requests':
+            q = p.read(columns=cols)
+            assert all(col.null_count == 0 for col in q.columns)
+            assert pc.count_distinct(q['request_id']).as_py() == len(q)
+            times = q['anchor_view_offset_us'].to_numpy()
+            assert times.max() <= cutoff
+            audit[name] = dict(rows=len(q), users=pc.count_distinct(q['user_id']).as_py(),
+                               times=[int(times.min()), int(times.max())])
+            # Порядок полей соответствует структуре Query в cpp/common.h.
+            fields = [times, q['user_id'].to_numpy(), q['anchor_item_id'].to_numpy()]
+            np.rec.fromarrays(fields).tofile(work / 'queries.bin')
             continue
         handles = [(work / f'{name}{j}.bin').open('wb') for j in range(128)]
         stat = audit[name] = dict(rows=p.metadata.num_rows, null_region=0, events=[0]*3)
@@ -99,4 +88,3 @@ def prepare(data, cutoff, work=Path('work')):
             out.close()
         print(stat, time.perf_counter()-start, flush=True)
     (work / 'audit.json').write_text(json.dumps(audit, indent=2))
-    manifest.write_text(json.dumps(key, indent=2))
