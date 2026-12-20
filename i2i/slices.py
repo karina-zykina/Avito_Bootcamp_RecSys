@@ -32,7 +32,7 @@ def load(path, extend=False):
     return rows, sizes, q, total
 
 
-def prepare(data, samples, cutoff):
+def prepare(data, samples, cutoff, *, listwise=False):
     WORK.mkdir(exist_ok=True)
     inputs(data, cutoff)
     compile_one('recs')
@@ -41,7 +41,8 @@ def prepare(data, samples, cutoff):
     def build(day):
         sample = samples[day]
         at = cutoff-day*DAY
-        path = WORK / f'recs_d{day}_s{sample}'
+        prefix = 'listmle' if listwise else 'recs'
+        path = WORK / f'{prefix}_d{day}_s{sample}'
         key = dict(at=at, sample=sample, engine=engine,
                    inputs=json.loads((WORK/'indexed.json').read_text()))
         marker = path.with_suffix('.json')
@@ -49,8 +50,8 @@ def prepare(data, samples, cutoff):
             if all(Path(str(path)+suffix).exists() for suffix in ('.bin','_cf.bin','.meta','.txt')):
                 return path
         marker.unlink(missing_ok=True)
-        record = run(['./recs.exe', path.name, str(at), str(sample)])
-        for extended in (False, True):
+        record = run(['./recs.exe', path.name, str(at), str(sample)] + (['listmle'] if listwise else []))
+        for extended in ((True,) if listwise else (False, True)):
             _, _, q, _ = load(path, extended)
             if sample < 0 and np.any(q[:, 0].astype('uint32') * np.uint32(2654435761) % (-sample) == 0):
                 raise ValueError('Пересечение покупателей с выборкой подбора')

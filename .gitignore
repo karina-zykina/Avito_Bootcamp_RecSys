@@ -15,3 +15,5 @@ predictions/
 .idea/
 __pycache__/
 .ipynb_checkpoints/
+*.pt
+*.bundle

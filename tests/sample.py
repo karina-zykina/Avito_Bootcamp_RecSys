@@ -15,7 +15,7 @@ def make_data(path):
     for j in range(64):
         user = j - 32 if j < 32 else j - 31
         # На каждом срезе выборки 1/16 и 3/4 содержат покупателей с целями.
-        for day in (18, 17, 16, 11, 10, 9, 4, 3, 2, 0):
+        for day in (18, 17, 16, 11, 10, 9, 4, 3, 2, 1, 0):
             t = -24 * day * hour
             item = 1 + (j + day) % 64
             anchor = -item

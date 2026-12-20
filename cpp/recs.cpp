@@ -2,19 +2,27 @@
 #include "personal_recs.h"
 
 int main(int argc,char** argv){
-    if(argc!=4 && argc!=8) throw runtime_error("expected slice or prediction arguments");
-    if(argc==8 && (stoi(argv[6])<0 || stoi(argv[7])<=0 ||
-        (string(argv[5])!="base" && string(argv[5])!="cf"))) throw runtime_error("invalid prediction arguments");
+    // Для ListMLE используем одинаковый вес соседей на обучении и при выдаче.
+    bool test=argc==8;
+    bool listwise=(argc==5 && string(argv[4])=="listmle") ||
+                  (test && string(argv[5])=="listmle");
+    if(argc!=4 && !test && !listwise) throw runtime_error("expected slice or prediction arguments");
+    if(test && (stoi(argv[6])<0 || stoi(argv[7])<=0 || stoi(argv[6])>=stoi(argv[7]) ||
+        (!listwise && string(argv[5])!="base" && string(argv[5])!="cf"))) throw runtime_error("invalid prediction arguments");
     string prefix="work/"+string(argv[1]);
     Time T=stoll(argv[2]);
     int sample=stoi(argv[3]);
-    bool test=argc>4;
     Forest model;
     vector<int> selection;
     ofstream data,expanded,output(prefix+".txt");
     if(test){
-        model=load_model(argv[4]);
-        if(model.empty()) throw runtime_error("model");
+        if(listwise){
+            data.exceptions(ios::badbit | ios::failbit);
+            data.open(prefix+".bin",ios::binary);
+        }else{
+            model=load_model(argv[4]);
+            if(model.empty()) throw runtime_error("model");
+        }
         selection=readbin<int>("main_indices");
     }else{
         data.exceptions(ios::badbit | ios::failbit);
@@ -76,14 +84,17 @@ int main(int argc,char** argv){
                 PersonalRecs personal(p,{lo,hi});
                 auto score=[&](bool extend){
                     auto extra=extend ? cf.ranks() : unordered_map<int,int>{};
-                    p.generate(extend ? &extra : nullptr);
+                    p.generate(extend ? &extra : nullptr, listwise?1.f:.45f);
                     if(int(p.rows.size())!=min(allowed,100)) throw runtime_error("incomplete recs pool");
                     vector<pair<double,int>> scores;
                     int rank=0;
                     for(auto row:p.rows){
                         int id=g.items[row.j].id;
                         auto f=rec_features(p,row,++rank,cf,personal);
-                        if(test) scores.emplace_back(-predict(model,f),id);
+                        if(test && listwise){
+                            data.write((char*)&id,sizeof(int));
+                            data.write((char*)f.data(),sizeof(float)*f.size());
+                        }else if(test) scores.emplace_back(-predict(model,f),id);
                         else{
                             // Оба варианта сохраняют один формат. ID, ранг и метка
                             // остаются целыми, за ними идет 61 вещественный признак.
@@ -93,14 +104,15 @@ int main(int argc,char** argv){
                             out.write((char*)f.data(),sizeof(float)*f.size());
                         }
                     }
-                    if(test){
+                    if(test && listwise) output<<q.idx<<" "<<p.rows.size();
+                    else if(test){
                         sort(scores.begin(),scores.end());
                         output<<q.idx;
                         for(int k=0;k<min(10,int(scores.size()));k++) output<<" "<<scores[k].second;
                     }
                 };
-                if(test) score(string(argv[5])=="cf");
-                else {score(false);score(true);}
+                if(test) score(listwise || string(argv[5])=="cf");
+                else {if(!listwise) score(false);score(true);}
                 output<<"\n";
             }
         }

@@ -57,7 +57,7 @@ struct Pool {
     }
     // В обоих вариантах бюджет одинаковый. Популярность дает достаточно
     // разрешенных кандидатов даже без истории или соседей опорного товара.
-    void generate(const unordered_map<int,int>* collaborative=nullptr){
+    void generate(const unordered_map<int,int>* collaborative=nullptr, float cf_weight=.45f){
         constexpr size_t budget=100;
         sig.clear();
         rows.clear();
@@ -99,7 +99,7 @@ struct Pool {
             auto& a=g.items[j];
             if(!policy.allows(a.id)) continue;
             float score=0.25f*inv(a.rank)+0.4f*inv(x.local)+inv(x.anchor)+0.45f*x.rr;
-            if(collaborative && collaborative->count(j)) score+=.45f*inv(collaborative->at(j));
+            if(collaborative && collaborative->count(j)) score+=cf_weight*inv(collaborative->at(j));
             if(past.count(a.id)){
                 auto& p=past[a.id];
                 score+=2.5f*inv(p.rank)+0.75f*(p.favs>0)+0.3f*expf(-hours(T,p.last)/24);
